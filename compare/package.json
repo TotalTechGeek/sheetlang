@@ -7,9 +7,14 @@
     "check": "node agreement.js && node extended.js",
     "agreement": "node agreement.js",
     "extended": "node extended.js",
-    "bench": "node head-to-head.js"
+    "bench": "node head-to-head.js",
+    "bench:direct": "node direct.js"
   },
   "dependencies": {
-    "hyperformula": "^3.3.0"
+    "expr-eval": "^2.0.2",
+    "formulajs": "^1.0.8",
+    "hot-formula-parser": "^4.0.0",
+    "hyperformula": "^3.3.0",
+    "jexl": "^2.3.0"
   }
 }

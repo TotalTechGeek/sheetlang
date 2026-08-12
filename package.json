@@ -1,7 +1,7 @@
 {
   "name": "sheetlang",
-  "version": "0.1.1",
-  "description": "Excel-like formula language that compiles to JSON Logic (via Peggy) and executes on json-logic-engine — over arbitrary data, not just a grid.",
+  "version": "0.1.2",
+  "description": "Excel-like formula language that compiles to JSON Logic (via grammatik) and executes on json-logic-engine — over arbitrary data, not just a grid.",
   "type": "module",
   "main": "./dist/cjs/index.js",
   "module": "./dist/esm/index.js",
@@ -22,7 +22,8 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "build:parser": "node scripts/build-parser.js",
+    "build:parser": "grammatik generate src/grammar.gram -o src/parser.js --positions offset",
+    "prebuild": "npm run build:parser",
     "build": "node scripts/build.js",
     "prepublishOnly": "npm run build && npm test",
     "pretest": "npm run build:parser",
@@ -37,7 +38,6 @@
     "spreadsheet",
     "json-logic",
     "json-logic-engine",
-    "peggy",
     "parser",
     "expression",
     "rules-engine"
@@ -48,6 +48,6 @@
   },
   "devDependencies": {
     "esbuild": "^0.28.1",
-    "peggy": "^5.1.0"
+    "grammatik": "^0.1.0"
   }
 }

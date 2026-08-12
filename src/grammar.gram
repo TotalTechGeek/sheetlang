@@ -1,0 +1,364 @@
+// Sheetlang, written in grammatik's definition language.
+//
+// The whole language is this file: tokens, rules, JSON Logic actions, and the
+// JavaScript those actions call in the `methods` block at the end.
+//
+// Nodes are built with `obj`, which takes flat key/value pairs, so the operator
+// an expression produces can come from the input — `{"obj": [{"val": "op"}, ...]}`
+// is `{"+": [left, right]}` when `op` is `+`. The four methods that used to do
+// that in JavaScript are gone.
+//
+// What is deliberately *not* expressed as data: anything needing a conditional
+// or arithmetic. Neither `if`/`===` nor `*` compiles to inlinable source, so
+// converting `unary` or `negativeNumber` would cost this grammar its engine-free
+// generated parser. Measured, not assumed.
+
+grammar Sheetlang;
+start Formula;
+
+token Whitespace pattern "[ \\t\\r\\n]+" skip;
+token String pattern "\"(?:\"\"|[^\"])*\"";
+token QuotedName pattern "'(?:''|[^'])*'";
+token Error pattern "#(?:NULL!|DIV/0!|VALUE!|REF!|NAME\\?|NUM!|N/A)";
+token Boolean pattern "(?:TRUE|FALSE)(?![A-Za-z0-9_])" ignoreCase;
+token Number pattern "(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?";
+token BracketedName pattern "\\[[A-Za-z_][^\\]]*\\]";
+token AnchoredCell pattern "(?:\\$[A-Za-z]+\\$?[0-9]+|[A-Za-z]+\\$[0-9]+)";
+token Cell pattern "[A-Za-z]+[0-9]+";
+token Identifier pattern "[A-Za-z_][A-Za-z0-9_]*";
+token LessEqual literal "<=";
+token GreaterEqual literal ">=";
+token NotEqual literal "<>";
+token Less literal "<";
+token Greater literal ">";
+token Equals literal "=";
+token Plus literal "+";
+token Minus literal "-";
+token Multiply literal "*";
+token Divide literal "/";
+token Power literal "^";
+token Ampersand literal "&";
+token Percent literal "%";
+token LParen literal "(";
+token RParen literal ")";
+token LBrace literal "{";
+token RBrace literal "}";
+token LBracket literal "[";
+token RBracket literal "]";
+token Comma literal ",";
+token Semicolon literal ";";
+token Colon literal ":";
+token Bang literal "!";
+token Dot literal ".";
+
+rule Formula = seq(
+  option(consume(Equals)),
+  label(expression, subrule(Expression)),
+  action({"val":"expression"})
+);
+
+rule Expression = subrule(Comparison);
+
+rule Comparison = infixLeft(
+  subrule(Concatenation),
+  subrule(ComparisonOperator),
+  action({"obj":[{"val":"op"},[{"val":"left"},{"val":"right"}]]})
+);
+
+rule ComparisonOperator = seq(
+  label("token", alt(
+    consume(LessEqual), consume(GreaterEqual), consume(NotEqual),
+    consume(Less), consume(Greater), consume(Equals)
+  )),
+  action({"formula.operator":{"val":["token","image"]}})
+);
+
+rule Concatenation = infixLeft(
+  subrule(Additive),
+  consume(Ampersand),
+  action({"formula.concat2":[{"val":"left"},{"val":"right"}]})
+);
+
+rule Additive = infixLeft(
+  subrule(Multiplicative),
+  alt(consume(Plus), consume(Minus)),
+  action({"obj":[{"val":["op","image"]},[{"val":"left"},{"val":"right"}]]})
+);
+
+rule Multiplicative = infixLeft(
+  subrule(Exponent),
+  alt(consume(Multiply), consume(Divide)),
+  action({"obj":[{"val":["op","image"]},[{"val":"left"},{"val":"right"}]]})
+);
+
+rule Exponent = infixLeft(
+  subrule(Unary),
+  consume(Power),
+  action({"obj":["POWER",[{"val":"left"},{"val":"right"}]]})
+);
+
+rule Unary = prefix(
+  alt(consume(Minus), consume(Plus)),
+  subrule(Postfix),
+  action({"formula.unary":[{"val":["op","image"]},{"val":"operand"}]})
+);
+
+rule Postfix = postfix(
+  subrule(Primary),
+  consume(Percent),
+  action({"obj":["/",[{"val":"left"},100]]})
+);
+
+rule Primary = alt(
+  between(consume(LParen), subrule(Expression), consume(RParen)),
+  subrule(ArrayLiteral),
+  subrule(ErrorLiteral),
+  subrule(NumberLiteral),
+  subrule(StringLiteral),
+  subrule(FunctionCall),
+  subrule(BooleanLiteral),
+  subrule(Reference)
+);
+
+rule FunctionCall = seq(
+  label(name, subrule(FunctionName)),
+  consume(LParen),
+  label(args, subrule(ArgumentList)),
+  consume(RParen),
+  action({"formula.call":[{"val":"name"},{"val":"args"}]})
+);
+
+rule FunctionName = seq(
+  label(head, subrule(Name)),
+  label(tail, many(seq(
+    consume(Dot), label(name, subrule(Name)), action({"val":"name"})
+  ))),
+  action({"formula.functionName":[{"val":"head"},{"val":"tail"}]})
+);
+
+rule ArgumentList = seq(
+  label(head, option(subrule(Expression))),
+  label(tail, many(seq(
+    consume(Comma), label(arg, option(subrule(Expression))), action({"val":"arg"})
+  ))),
+  action({"formula.arguments":[{"val":"head"},{"val":"tail"}]})
+);
+
+rule NumberLiteral = as(consume(Number), action({"formula.number":{"val":"image"}}));
+
+rule StringLiteral = as(consume(String), action({"formula.string":{"val":"image"}}));
+
+rule BooleanLiteral = as(consume(Boolean), action({"formula.boolean":{"val":"image"}}));
+
+rule ErrorLiteral = as(consume(Error), action({"obj":["ERRORVALUE",[{"val":"image"}]]}));
+
+rule ArrayLiteral = seq(
+  consume(LBrace), label(rows, subrule(ArrayRows)), consume(RBrace),
+  action({"formula.array":{"val":"rows"}})
+);
+
+rule ArrayRows = seq(
+  label(head, subrule(ArrayRow)),
+  label(tail, many(seq(
+    consume(Semicolon), label(row, subrule(ArrayRow)), action({"val":"row"})
+  ))),
+  action({"formula.list":[{"val":"head"},{"val":"tail"}]})
+);
+
+rule ArrayRow = seq(
+  label(head, subrule(ArrayElement)),
+  label(tail, many(seq(
+    consume(Comma), label(element, subrule(ArrayElement)), action({"val":"element"})
+  ))),
+  action({"formula.list":[{"val":"head"},{"val":"tail"}]})
+);
+
+rule ArrayElement = alt(
+  seq(
+    consume(Minus), label(number, subrule(NumberLiteral)),
+    action({"formula.negativeNumber":{"val":"number"}})
+  ),
+  subrule(NumberLiteral),
+  subrule(StringLiteral),
+  subrule(BooleanLiteral)
+);
+
+rule Reference = alt(
+  seq(
+    label(scope, option(subrule(ScopePrefix))),
+    label("start", subrule(CellReference)),
+    consume(Colon),
+    label(end, subrule(CellReference)),
+    action({"formula.range":[{"val":"scope"},{"val":"start"},{"val":"end"}]})
+  ),
+  seq(
+    label(scope, option(subrule(ScopePrefix))),
+    label(address, subrule(AnchoredReference)),
+    action({"formula.directReference":[{"val":"scope"},{"val":"address"}]})
+  ),
+  seq(
+    label(scope, subrule(ScopePrefix)),
+    label(path, subrule(Path)),
+    action({"formula.scopedPath":[{"val":"scope"},{"val":"path"}]})
+  ),
+  seq(
+    label(path, subrule(Path)),
+    action({"formula.pathReference":{"val":"path"}})
+  )
+);
+
+rule AnchoredReference = as(consume(AnchoredCell), action({"formula.cell":{"val":"image"}}));
+
+rule ScopePrefix = seq(
+  label(name, alt(subrule(QuotedName), subrule(Name))),
+  consume(Bang),
+  action({"formula.scope":{"val":"name"}})
+);
+
+rule QuotedName = as(consume(QuotedName), action({"formula.quotedName":{"val":"image"}}));
+
+rule CellReference = as(alt(consume(AnchoredCell), consume(Cell)), action({"formula.cell":{"val":"image"}}));
+
+rule Path = seq(
+  label(head, subrule(PathRoot)),
+  label(tail, many(subrule(PathSegment))),
+  action({"formula.path":[{"val":"head"},{"val":"tail"}]})
+);
+
+rule PathRoot = alt(
+  as(consume(BracketedName), action({"formula.bracketedName":{"val":"image"}})),
+  subrule(Name)
+);
+
+rule PathSegment = alt(
+  seq(consume(Dot), label(name, subrule(Name)), action({"val":"name"})),
+  seq(
+    consume(LBracket), consume(Multiply), consume(RBracket),
+    action({"formula.wildcard":[]})
+  ),
+  between(consume(LBracket), subrule(NumberLiteral), consume(RBracket)),
+  between(consume(LBracket), subrule(StringLiteral), consume(RBracket))
+);
+
+rule Name = alt(consume(Identifier), consume(Cell));
+
+// ---------------------------------------------------------------------------
+// The JavaScript the actions above call. Everything before this point is data;
+// this block is emitted into src/parser.js as source by `npm run build:parser`.
+// ---------------------------------------------------------------------------
+
+methods {
+  import { functions, UNARY_FUNCTION_NAMES } from './functions.js'
+  import { FormulaSyntaxError } from './errors.js'
+
+  /** Marks `[*]` in a path, so `reference` can split the path there. */
+  const WILDCARD = Object.freeze({ wildcard: true })
+
+  export const DEFAULT_FUNCTION_NAMES = new Set(
+    Object.keys(functions).filter((name) => /^[A-Z]/.test(name))
+  )
+
+  /**
+   * Functions declared `optimizeUnary`, for which the grammar emits the collapsed
+   * `{ ABS: x }` form. Derived from the library rather than listed separately, so
+   * the two can never drift apart.
+   */
+  export const DEFAULT_UNARY_NAMES = new Set(UNARY_FUNCTION_NAMES)
+
+  let accepted = DEFAULT_FUNCTION_NAMES
+  let unary = DEFAULT_UNARY_NAMES
+
+  /**
+   * Runs `parse` with a particular function set in force.
+   *
+   * `compile()` accepts a per-call `functions` set, but a parser's methods are
+   * registered once. Parsing is synchronous, so nothing can observe the window.
+   *
+   * @param {Set<string>|null} names Accepted function names; null skips the check.
+   * @param {Set<string>} unaryNames Names emitted in the collapsed `{ FN: x }` form.
+   * @param {() => any} parse
+   */
+  export function useFunctionSet (names, unaryNames, parse) {
+    const previousAccepted = accepted
+    const previousUnary = unary
+    accepted = names
+    unary = unaryNames
+    try {
+      return parse()
+    } finally {
+      accepted = previousAccepted
+      unary = previousUnary
+    }
+  }
+
+  const val = (path) => ({ val: path.length === 1 ? path[0] : path })
+
+  /** A path containing `[*]` becomes a `merge`/`map` over the segment before it. */
+  function reference (path) {
+    let wildcard = -1
+    for (let index = 0; index < path.length; index++) {
+      if (path[index] === WILDCARD) { wildcard = index; break }
+    }
+    if (wildcard === -1) return val(path)
+    const source = val(path.slice(0, wildcard))
+    const rest = path.slice(wildcard + 1)
+    return rest.length ? { merge: { map: [source, reference(rest)] } } : { merge: source }
+  }
+
+  const image = (value) => value && typeof value === 'object' && 'image' in value ? value.image : value
+
+  const COMPARISONS = { '=': '==', '<>': '!=', '<': '<', '<=': '<=', '>': '>', '>=': '>=' }
+
+  const methods = {
+    operator: (token) => COMPARISONS[token],
+    // `a & b & c` is one CONCAT of three, not two nested ones.
+    concat2: ([left, right]) => (left && typeof left === 'object' && Array.isArray(left.CONCAT)
+      ? { CONCAT: left.CONCAT.concat([right]) }
+      : { CONCAT: [left, right] }),
+    unary: ([op, operand]) => (op === '-' ? { '-': [operand] } : operand),
+    call: ([rawName, args]) => {
+      const name = rawName.toUpperCase()
+      if (accepted && !accepted.has(name)) throw new FormulaSyntaxError(`Unknown function ${name}`)
+      if (unary && args.length === 1 && !Array.isArray(args[0]) && unary.has(name)) return { [name]: args[0] }
+      return { [name]: args }
+    },
+    functionName: ([head, tail]) => {
+      let name = head.image
+      for (let index = 0; index < tail.length; index++) name += `.${tail[index].image}`
+      return name
+    },
+    arguments: ([head, tail]) => tail.length === 0 && head === null ? [] : [head, ...tail],
+    number: (text) => Number.parseFloat(text),
+    string: (text) => text.slice(1, -1).replace(/""/g, '"'),
+    boolean: (text) => text.toUpperCase() === 'TRUE',
+    array: (rows) => ({ preserve: rows.length === 1 ? rows[0] : rows }),
+    list: ([head, tail]) => [head, ...tail],
+    negativeNumber: (number) => -number,
+    range: ([scope, start, end]) => scope ? { RANGE: [start, end, { preserve: scope }] } : { RANGE: [start, end] },
+    directReference: ([scope, address]) => val([...(scope || []), address]),
+    scopedPath: ([scope, path]) => reference(scope.concat(path)),
+    pathReference: (path) => reference(path),
+    cell: (text) => text.replace(/\$/g, '').toUpperCase(),
+    scope: (name) => [image(name)],
+    quotedName: (text) => text.slice(1, -1).replace(/''/g, "'"),
+    path: ([head, tail]) => {
+      const path = new Array(tail.length + 1)
+      path[0] = image(head)
+      for (let index = 0; index < tail.length; index++) path[index + 1] = image(tail[index])
+      return path
+    },
+    bracketedName: (text) => text.slice(1, -1),
+    wildcard: () => WILDCARD
+  }
+
+  /**
+   * Under the `formula.` prefix the grammar uses, as json-logic-engine
+   * descriptors. Every one takes a single argument, so they all declare
+   * `optimizeUnary`: the engine then passes the value straight through instead
+   * of wrapping it in an array — which is also what lets every action above be
+   * compiled to source, leaving the generated parser with no engine dependency.
+   */
+  export default Object.fromEntries(
+    Object.entries(methods).map(([name, method]) => [`formula.${name}`, { method, optimizeUnary: true }])
+  )
+}

@@ -52,7 +52,7 @@ export function isError (value) {
 
 /**
  * Raised by `compile()` when the source text cannot be turned into logic.
- * Carries Peggy's location info when the failure came from the parser.
+ * Carries a location when the failure came from the parser.
  */
 export class FormulaSyntaxError extends Error {
   constructor (message, location) {

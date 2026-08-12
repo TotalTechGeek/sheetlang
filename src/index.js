@@ -1,6 +1,6 @@
 /**
- * An Excel-like formula language: a Peggy grammar compiles to JSON Logic, and
- * json-logic-engine executes it.
+ * An Excel-like formula language: a grammatik grammar compiles to JSON Logic,
+ * and json-logic-engine executes it.
  *
  *   import { evaluate } from 'formulas'
  *   evaluate('=SUM(A1:A3) * (1 + tax)', { A1: 1, A2: 2, A3: 3, tax: 0.1 }) // 6.6

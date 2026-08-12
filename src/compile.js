@@ -1,25 +1,21 @@
 /**
  * Formula text -> JSON Logic.
  *
- * The parser generated from `grammar.peggy` already emits JSON Logic, so this
- * module is only responsible for supplying the known-function set and turning
- * Peggy's SyntaxError into something with a readable message.
+ * The parser generated from `grammar.gram` already emits JSON Logic, so this
+ * module is only responsible for supplying the known-function set and turning a
+ * parse failure into something with a readable message and a location.
  */
 
 import * as parser from './parser.js'
-import { functions, UNARY_FUNCTION_NAMES } from './functions.js'
 import { FormulaSyntaxError } from './errors.js'
 
-const DEFAULT_FUNCTION_NAMES = new Set(
-  Object.keys(functions).filter((name) => /^[A-Z]/.test(name))
-)
+// The semantic methods live in `grammar.gram`'s `methods { ... }` block and are
+// generated into the parser, which registers them itself. These come back out
+// of it because `compile()` needs them: the block's named exports are re-exported
+// by the generated module.
+const { useFunctionSet, DEFAULT_FUNCTION_NAMES, DEFAULT_UNARY_NAMES } = parser
 
-/**
- * Functions declared `optimizeUnary`, for which the grammar emits the collapsed
- * `{ ABS: x }` form. Derived from the library rather than listed separately, so the
- * two can never drift apart.
- */
-const DEFAULT_UNARY_NAMES = new Set(UNARY_FUNCTION_NAMES)
+const toSet = (names) => new Set(Array.from(names, (name) => String(name).toUpperCase()))
 
 /**
  * Compile a formula into a JSON Logic tree.
@@ -40,29 +36,48 @@ export function compile (source, options = {}) {
   const names = options.functions === null
     ? null
     : options.functions
-      ? new Set([...options.functions].map((name) => name.toUpperCase()))
+      ? toSet(options.functions)
       : DEFAULT_FUNCTION_NAMES
 
-  const unary = options.unaryFunctions
-    ? new Set([...options.unaryFunctions].map((name) => name.toUpperCase()))
-    : DEFAULT_UNARY_NAMES
+  const unary = options.unaryFunctions ? toSet(options.unaryFunctions) : DEFAULT_UNARY_NAMES
 
   try {
-    return parser.parse(source, { functions: names, unaryFunctions: unary })
+    return useFunctionSet(names, unary, () => parser.parse(source))
   } catch (error) {
-    if (error && error.name === 'SyntaxError' && error.location) {
-      throw new FormulaSyntaxError(describe(source, error), error.location)
-    }
+    // An unknown function is reported by the grammar's own action, already as
+    // the right kind of error; only a parse failure needs translating.
+    if (error && error.name === 'ParseError') throw new FormulaSyntaxError(describe(source, error), locate(source, error))
     throw error
   }
 }
 
-/** Peggy's message plus a caret pointing at the offending column. */
+/**
+ * Where the parse stopped, in Peggy's shape — the position of the offending
+ * token, or the end of the input when the formula simply ran out.
+ *
+ * The parser is built with `positions: 'offset'`, which skips scanning for
+ * newlines during the parse; the line and column are worked out here instead,
+ * and only for a formula that failed.
+ */
+function locate (source, error) {
+  const offset = error.token ? error.token.start : source.length
+  const before = source.slice(0, offset)
+  const newline = before.lastIndexOf('\n')
+  const start = {
+    offset,
+    line: before.split('\n').length,
+    column: offset - newline
+  }
+  return { start, end: { ...start, offset: error.token ? error.token.end : offset } }
+}
+
+/** The parser's message, relocated to a column, plus a caret under it. */
 function describe (source, error) {
-  const { start } = error.location
+  const { start } = locate(source, error)
+  const what = error.message.replace(/ at offset \d+$/, '')
   const line = source.split('\n')[start.line - 1] ?? source
   const caret = ' '.repeat(Math.max(0, start.column - 1)) + '^'
-  return `${error.message} at column ${start.column}\n  ${line}\n  ${caret}`
+  return `${what} at column ${start.column}\n  ${line}\n  ${caret}`
 }
 
 export { DEFAULT_FUNCTION_NAMES }

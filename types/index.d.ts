@@ -183,7 +183,7 @@ export class FormulaError extends Error {
   toJSON(): { error: string }
 }
 
-/** The location Peggy reports for a syntax error. */
+/** Where a syntax error occurred, in the shape Peggy popularised. */
 export interface SyntaxLocation {
   start: { offset: number; line: number; column: number }
   end: { offset: number; line: number; column: number }

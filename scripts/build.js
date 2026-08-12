@@ -6,27 +6,24 @@
  *   dist/types/*.d.ts   hand-written type declarations (copied from ./types)
  *
  * `json-logic-engine` is left external so it resolves to whatever version the
- * consumer installed, rather than being inlined. `peggy` never appears in the
- * output — it is a build-time tool that generates `src/parser.js`, which the
- * runtime imports as plain generated code.
+ * consumer installed, rather than being inlined. `grammatik` never appears in
+ * the output as a dependency: it is a build-time tool that generates
+ * `src/parser.js`, and the small runtime that file imports is bundled in here.
  *
- * The parser is regenerated first, so `npm run build` is a single command.
+ * The parser is regenerated first by the `prebuild` script, so `npm run build`
+ * is still a single command.
  */
 
 import { build } from 'esbuild'
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { execFileSync } from 'node:child_process'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const entry = join(root, 'src', 'index.js')
 const dist = join(root, 'dist')
 
-// 1. Regenerate the parser from the grammar.
-execFileSync(process.execPath, [join(root, 'scripts', 'build-parser.js')], { stdio: 'inherit' })
-
-// 2. Fresh output directory.
+// 1. Fresh output directory.
 rmSync(dist, { recursive: true, force: true })
 mkdirSync(dist, { recursive: true })
 
@@ -40,7 +37,7 @@ const shared = {
   logLevel: 'info'
 }
 
-// 3. ESM and CJS bundles.
+// 2. ESM and CJS bundles.
 await build({ ...shared, format: 'esm', outfile: join(dist, 'esm', 'index.js') })
 await build({ ...shared, format: 'cjs', outfile: join(dist, 'cjs', 'index.js'), platform: 'node' })
 
@@ -50,7 +47,7 @@ await build({ ...shared, format: 'cjs', outfile: join(dist, 'cjs', 'index.js'), 
 writeFileSync(join(dist, 'esm', 'package.json'), JSON.stringify({ type: 'module' }, null, 2) + '\n')
 writeFileSync(join(dist, 'cjs', 'package.json'), JSON.stringify({ type: 'commonjs' }, null, 2) + '\n')
 
-// 4. Type declarations. Hand-written (see ./types) because the public API types are
+// 3. Type declarations. Hand-written (see ./types) because the public API types are
 //    known precisely, which is more accurate than inferring `any` from JSDoc.
 cpSync(join(root, 'types'), join(dist, 'types'), { recursive: true })
 
