@@ -73,6 +73,73 @@ test('range corners may be given in any order', () => {
   assert.equal(evaluate('=SUM(B3:A1)', GRID), 21)
 })
 
+test('arithmetic on ranges is elementwise, like Excel spilled arrays', () => {
+  const data = { A1: 1, A2: 2, A3: 3, B1: 10, B2: 20, B3: 30 }
+  assert.deepEqual(evaluate('=A1:A3-B1:B3', data), [[-9], [-18], [-27]])
+  assert.deepEqual(evaluate('=A1:A3+B1:B3', data), [[11], [22], [33]])
+  assert.deepEqual(evaluate('=A1:A3*B1:B3', data), [[10], [40], [90]])
+  assert.deepEqual(evaluate('=B1:B3/A1:A3', data), [[10], [10], [10]])
+})
+
+test('SUMPRODUCT accepts arithmetic between ranges as an argument', () => {
+  const data = { A1: 1, A2: 2, A3: 3, A4: 4, A5: 5, B1: 10, B2: 20, B3: 30, B4: 40, B5: 50 }
+  assert.equal(evaluate('=SUMPRODUCT(B1:B5 - A1:A5, {1,1,1,1,1})', {
+    ...data, C1: 1, C2: 1, C3: 1, C4: 1, C5: 1
+  }), 135)
+  assert.equal(evaluate('=SUM(B1:B5 - A1:A5)', data), (10 - 1) + (20 - 2) + (30 - 3) + (40 - 4) + (50 - 5))
+})
+
+test('unary +/- apply elementwise to a range', () => {
+  const data = { A1: 1, A2: 2, A3: 3 }
+  assert.deepEqual(evaluate('=-A1:A3', data), [[-1], [-2], [-3]])
+  assert.deepEqual(evaluate('=+A1:A3', data), [[1], [2], [3]])
+  // Scalar unary minus is untouched by the range handling
+  assert.equal(evaluate('=-A1', data), -1)
+})
+
+test('a scalar broadcasts against a range in arithmetic', () => {
+  const data = { A1: 1, A2: 2, A3: 3 }
+  assert.deepEqual(evaluate('=A1:A3*2', data), [[2], [4], [6]])
+  assert.deepEqual(evaluate('=2-A1:A3', data), [[1], [0], [-1]])
+})
+
+test('a row range and a column range broadcast against each other', () => {
+  const data = { A1: 1, B1: 2, A2: 10, A3: 20 }
+  assert.deepEqual(evaluate('=A1:B1+A2:A3', data), [[11, 12], [21, 22]])
+})
+
+test('mismatched, non-broadcastable range shapes yield #VALUE!', () => {
+  const data = { A1: 1, A2: 2, A3: 3, B1: 1, B2: 2, B3: 3, B4: 4, B5: 5 }
+  assertError('=A1:A3-B1:B5', '#VALUE!', data)
+})
+
+test('an error already sitting in a range operand aborts the whole result, like SUM does', () => {
+  const data = { A1: 1, A2: 2, A3: 3, B1: 10, B2: evaluate('=1/0'), B3: 30 }
+  assertError('=A1:A3-B1:B3', '#DIV/0!', data)
+})
+
+test('an error produced mid-computation is contained to its own cell', () => {
+  // 0 only shows up in one row, so only that cell's division fails.
+  const data = { A1: 10, A2: 10, A3: 10, B1: 2, B2: 0, B3: 5 }
+  const result = evaluate('=A1:A3/B1:B3', data)
+  assert.equal(result[0][0], 5)
+  assert.ok(isError(result[1][0]))
+  assert.equal(result[1][0].code, '#DIV/0!')
+  assert.equal(result[2][0], 2)
+})
+
+test('array constants support elementwise arithmetic', () => {
+  assert.deepEqual(evaluate('={1,2,3}*2'), [[2, 4, 6]])
+  assert.deepEqual(evaluate('={10,20,30}-{1,2,3}'), [[9, 18, 27]])
+  assert.deepEqual(evaluate('={1,2;3,4}*2'), [[2, 4], [6, 8]])
+})
+
+test('arithmetic works on arrays pulled straight from data, not just RANGE()', () => {
+  assert.deepEqual(evaluate('=A1*2', { A1: [1, 2, 3] }), [[2, 4, 6]])
+  assert.deepEqual(evaluate('=A1-{1,1,1}', { A1: [1, 2, 3] }), [[0, 1, 2]])
+  assert.deepEqual(evaluate('=A1*2', { A1: [[1, 2], [3, 4]] }), [[2, 4], [6, 8]])
+})
+
 test('IF is lazy, so the untaken branch cannot fail', () => {
   assert.equal(evaluate('=IF(B1=0, 0, A1/B1)', { A1: 5, B1: 0 }), 0)
   assert.equal(evaluate('=IF(B1=0, 0, A1/B1)', { A1: 10, B1: 2 }), 5)

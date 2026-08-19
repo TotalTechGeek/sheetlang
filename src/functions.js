@@ -268,6 +268,95 @@ function toVector (value) {
 }
 
 // ---------------------------------------------------------------------------
+// Elementwise arithmetic, so `+ - * /` accept ranges the way Excel does:
+// `B1:B5 - A1:A5` spills a grid instead of erroring, feeding patterns like
+// `SUMPRODUCT(B1:B5 - A1:A5, C1:C5)`. Scalar calls (the common case) never
+// touch the grid path.
+// ---------------------------------------------------------------------------
+
+/** Cheap upfront scan so the all-scalar case (the common one) skips the grid path entirely. */
+function hasArray (args) {
+  for (let i = 0; i < args.length; i++) if (Array.isArray(args[i])) return true
+  return false
+}
+
+function addPair (a, b) { return finite(toNumber(a) + toNumber(b)) }
+function subPair (a, b) { return finite(toNumber(a) - toNumber(b)) }
+function mulPair (a, b) { return finite(toNumber(a) * toNumber(b)) }
+function divPair (a, b) {
+  const divisor = toNumber(b)
+  if (divisor === 0) return DIV0
+  return finite(toNumber(a) / divisor)
+}
+
+/**
+ * Broadcast two grids the way Excel spills arithmetic: a 1x1, 1-row, or
+ * 1-column side repeats to fill the other side's dimension. Anything else
+ * that does not match exactly fails the whole result, not just some cells.
+ *
+ * One bad cell (a stray error value, an unparsable string) fails only that
+ * cell, so the try/catch sits inside the loop rather than around the call.
+ */
+function broadcastGrids (a, b, pair) {
+  const ga = toGrid(a)
+  const gb = toGrid(b)
+  const rowsA = ga.length
+  const rowsB = gb.length
+  const colsA = ga[0] ? ga[0].length : 0
+  const colsB = gb[0] ? gb[0].length : 0
+  const rows = Math.max(rowsA, rowsB)
+  const cols = Math.max(colsA, colsB)
+  if (!(rowsA === 1 || rowsA === rows) || !(rowsB === 1 || rowsB === rows)) return VALUE
+  if (!(colsA === 1 || colsA === cols) || !(colsB === 1 || colsB === cols)) return VALUE
+
+  const out = new Array(rows)
+  for (let r = 0; r < rows; r++) {
+    const rowA = ga[rowsA === 1 ? 0 : r]
+    const rowB = gb[rowsB === 1 ? 0 : r]
+    const row = new Array(cols)
+    for (let c = 0; c < cols; c++) {
+      try {
+        row[c] = pair(rowA[colsA === 1 ? 0 : c], rowB[colsB === 1 ? 0 : c])
+      } catch (error) {
+        if (isError(error)) row[c] = error
+        else if (error instanceof RangeError) row[c] = NUM
+        else throw error
+      }
+    }
+    out[r] = row
+  }
+  return out
+}
+
+/** `pair` for a binary operator, taking the grid path only when needed. */
+function arithBinary (a, b, pair) {
+  if (!Array.isArray(a) && !Array.isArray(b)) return pair(a, b)
+  return broadcastGrids(a, b, pair)
+}
+
+/** `fn` for a unary operator (+x, -x), applied elementwise over a range. */
+function arithUnary (value, fn) {
+  if (!Array.isArray(value)) return fn(value)
+  const grid = toGrid(value)
+  const out = new Array(grid.length)
+  for (let r = 0; r < grid.length; r++) {
+    const row = grid[r]
+    const outRow = new Array(row.length)
+    for (let c = 0; c < row.length; c++) {
+      try {
+        outRow[c] = fn(row[c])
+      } catch (error) {
+        if (isError(error)) outRow[c] = error
+        else if (error instanceof RangeError) outRow[c] = NUM
+        else throw error
+      }
+    }
+    out[r] = outRow
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
 // Number formatting for TEXT()
 // ---------------------------------------------------------------------------
 
@@ -386,30 +475,52 @@ export const functions = {
   // -- Operators (Excel semantics, native JSON Logic names) ------------------
 
   '+': def((args) => {
-    if (args.length === 1) return finite(toNumber(args[0]))
-    let sum = 0
-    for (let i = 0; i < args.length; i++) sum += toNumber(args[i])
-    return finite(sum)
+    if (args.length === 1) return arithUnary(args[0], (x) => finite(toNumber(x)))
+    if (!hasArray(args)) {
+      let sum = 0
+      for (let i = 0; i < args.length; i++) sum += toNumber(args[i])
+      return finite(sum)
+    }
+    let total = args[0]
+    for (let i = 1; i < args.length; i++) total = arithBinary(total, args[i], addPair)
+    return total
   }),
   '-': def((args) => {
-    if (args.length === 1) return finite(-toNumber(args[0]))
-    let total = toNumber(args[0])
-    for (let i = 1; i < args.length; i++) total -= toNumber(args[i])
-    return finite(total)
+    if (args.length === 1) return arithUnary(args[0], (x) => finite(-toNumber(x)))
+    if (!hasArray(args)) {
+      let total = toNumber(args[0])
+      for (let i = 1; i < args.length; i++) total -= toNumber(args[i])
+      return finite(total)
+    }
+    let total = args[0]
+    for (let i = 1; i < args.length; i++) total = arithBinary(total, args[i], subPair)
+    return total
   }),
   '*': def((args) => {
-    let product = 1
-    for (let i = 0; i < args.length; i++) product *= toNumber(args[i])
-    return finite(product)
+    if (args.length === 1) return arithUnary(args[0], (x) => finite(toNumber(x)))
+    if (!hasArray(args)) {
+      let product = 1
+      for (let i = 0; i < args.length; i++) product *= toNumber(args[i])
+      return finite(product)
+    }
+    let total = args[0]
+    for (let i = 1; i < args.length; i++) total = arithBinary(total, args[i], mulPair)
+    return total
   }),
   '/': def((args) => {
-    let acc = toNumber(args[0])
-    for (let i = 1; i < args.length; i++) {
-      const divisor = toNumber(args[i])
-      if (divisor === 0) return DIV0
-      acc /= divisor
+    if (args.length === 1) return arithUnary(args[0], (x) => finite(toNumber(x)))
+    if (!hasArray(args)) {
+      let acc = toNumber(args[0])
+      for (let i = 1; i < args.length; i++) {
+        const divisor = toNumber(args[i])
+        if (divisor === 0) return DIV0
+        acc /= divisor
+      }
+      return finite(acc)
     }
-    return finite(acc)
+    let total = args[0]
+    for (let i = 1; i < args.length; i++) total = arithBinary(total, args[i], divPair)
+    return total
   }),
 
   '==': def(([a, b]) => compareValues(a, b) === 0),
@@ -2070,12 +2181,6 @@ for (const [alias, target] of Object.entries({
 })) {
   functions[alias] = functions[target]
 }
-
-// Unary negation compiles to `{ '-': [x] }`, so `-` benefits from the same
-// treatment. Both stay variadic: the engine only unwraps a single argument, and
-// `def` accepts either shape.
-functions['-'].optimizeUnary = true
-functions['+'].optimizeUnary = true
 
 /** Names the compiler will accept in a formula. */
 export const FUNCTION_NAMES = Object.keys(functions).filter((name) => /^[A-Z]/.test(name))
