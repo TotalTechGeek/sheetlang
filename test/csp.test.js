@@ -29,7 +29,8 @@ function withEvalBlocked (run) {
 
 test('the control: the compiled build() path really does need eval', () => {
   withEvalBlocked(() => {
-    assert.throws(() => build('=1+1')(), /CSP/)
+    // A formula of constants alone is worked out without generating code, so this one reads from the data.
+    assert.throws(() => build('=x+1')({ x: 1 }), /CSP/)
   })
 })
 
