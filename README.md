@@ -221,6 +221,18 @@ const sheet = new Sheet(cells, { interpreted: true })
 
 `evaluate()` needs no flag — it is already interpreter-only and CSP-safe.
 
+## Limits
+
+To cap how deeply a formula can nest, such as a very long chain of `+`, give it an engine with a `maxRuleDepth`:
+
+```js
+import { createEngine, evaluate } from 'sheetlang'
+
+const engine = createEngine({ maxRuleDepth: 500 })
+
+evaluate('=price * qty', { price: 5, qty: 3 }, { engine }) // 15
+```
+
 ## TypeScript
 
 Full type declarations are bundled. Everything is typed out of the box:
