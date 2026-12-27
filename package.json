@@ -1,6 +1,6 @@
 {
   "name": "sheetlang",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Excel-like formula language that compiles to JSON Logic (via grammatik) and executes on json-logic-engine — over arbitrary data, not just a grid.",
   "type": "module",
   "main": "./dist/cjs/index.js",
